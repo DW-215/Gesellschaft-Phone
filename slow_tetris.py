@@ -1,5 +1,5 @@
 import random
-import pygame
+import pygame #pip install pygame-ce
 
 # settings
 COLS, ROWS = 10, 20
