@@ -7,10 +7,12 @@ CELL_SIZE = 32
 WIDTH, HEIGHT = COLS * CELL_SIZE, ROWS * CELL_SIZE
 FPS = 60
 FALL_DELAY_MS = 800
+ROUND_TIME_MS = 120000
 
 BG_COLOR = (20, 20, 28)
 GRID_COLOR = (40, 40, 52)
 TEXT_COLOR = (240, 240, 240)
+ACCENT_COLOR = (0, 220, 220)
 
 SHAPES = [
     ([[1, 1, 1, 1]], (0, 220, 220)),          # I
@@ -60,7 +62,31 @@ def spawn_piece():
     return [row[:] for row in shape], color, x, y
 
 
-def draw(screen, grid, shape, color, px, py, score, game_over, font):
+def draw_centered_text(screen, text, font, color, y_offset=0):
+    surf = font.render(text, True, color)
+    rect = surf.get_rect(center=(WIDTH // 2, HEIGHT // 2 + y_offset))
+    screen.blit(surf, rect)
+
+
+def draw_start_screen(screen, title_font, font):
+    screen.fill(BG_COLOR)
+    draw_centered_text(screen, "SLOW TETRIS", title_font, ACCENT_COLOR, -60)
+    draw_centered_text(screen, "Steuerung:", font, TEXT_COLOR, 0)
+    draw_centered_text(screen, "Links / Rechts: Bewegen", font, (180, 180, 195), 30)
+    draw_centered_text(screen, "Oben: Drehen", font, (180, 180, 195), 55)
+    draw_centered_text(screen, "Drücke LEERTASTE zum Starten", font, (60, 210, 90), 120)
+    pygame.display.flip()
+
+
+def draw_game_over_screen(screen, title_font, font, score):
+    screen.fill(BG_COLOR)
+    draw_centered_text(screen, "GAME OVER", title_font, (255, 90, 90), -50)
+    draw_centered_text(screen, f"Finaler Score: {score}", font, TEXT_COLOR, 10)
+    draw_centered_text(screen, "Drücke R für Neustart", font, (180, 180, 195), 60)
+    pygame.display.flip()
+
+
+def draw_game(screen, grid, shape, color, px, py, score, font):
     screen.fill(BG_COLOR)
 
     # draw grid and placed blocks
@@ -72,21 +98,15 @@ def draw(screen, grid, shape, color, px, py, score, game_over, font):
             pygame.draw.rect(screen, GRID_COLOR, rect, 1)
 
     # draw current block
-    if not game_over:
-        for r, row in enumerate(shape):
-            for c, val in enumerate(row):
-                if val:
-                    rect = pygame.Rect((px + c) * CELL_SIZE, (py + r) * CELL_SIZE, CELL_SIZE, CELL_SIZE)
-                    pygame.draw.rect(screen, color, rect.inflate(-2, -2))
+    for r, row in enumerate(shape):
+        for c, val in enumerate(row):
+            if val:
+                rect = pygame.Rect((px + c) * CELL_SIZE, (py + r) * CELL_SIZE, CELL_SIZE, CELL_SIZE)
+                pygame.draw.rect(screen, color, rect.inflate(-2, -2))
 
-    # score & game over 
+    # score
     score_surf = font.render(f"Score: {score}", True, TEXT_COLOR)
     screen.blit(score_surf, (8, 8))
-
-    if game_over:
-        over_surf = font.render("GAME OVER (R = Neustart)", True, (255, 90, 90))
-        rect = over_surf.get_rect(center=(WIDTH // 2, HEIGHT // 2))
-        screen.blit(over_surf, rect)
 
     pygame.display.flip()
 
@@ -96,13 +116,25 @@ def main():
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
     pygame.display.set_caption("Slow Tetris")
     clock = pygame.time.Clock()
-    font = pygame.font.SysFont("consolas", 20, bold=True)
+    font = pygame.font.SysFont("consolas", 18, bold=True)
+    title_font = pygame.font.SysFont("consolas", 34, bold=True)
+
+    state = "START"
 
     grid = [[0] * COLS for _ in range(ROWS)]
     shape, color, px, py = spawn_piece()
     fall_timer = 0
+    round_timer = 0
     score = 0
-    game_over = False
+
+    def reset_game():
+        nonlocal grid, shape, color, px, py, fall_timer, round_timer, score, state
+        grid = [[0] * COLS for _ in range(ROWS)]
+        shape, color, px, py = spawn_piece()
+        fall_timer = 0
+        round_timer = 0
+        score = 0
+        state = "PLAYING"
 
     while True:
         dt = clock.tick(FPS)
@@ -113,32 +145,37 @@ def main():
                 return
 
             if event.type == pygame.KEYDOWN:
-                if game_over:
+                if state == "START":
+                    if event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                        reset_game()
+
+                elif state == "GAME_OVER":
                     if event.key == pygame.K_r:
-                        grid = [[0] * COLS for _ in range(ROWS)]
-                        shape, color, px, py = spawn_piece()
-                        fall_timer, score, game_over = 0, 0, False
-                    continue
+                        reset_game()
 
-                if event.key == pygame.K_LEFT and is_valid(grid, shape, px - 1, py):
-                    px -= 1
-                elif event.key == pygame.K_RIGHT and is_valid(grid, shape, px + 1, py):
-                    px += 1
-                elif event.key == pygame.K_DOWN and is_valid(grid, shape, px, py + 1):
-                    py += 1
-                    fall_timer = 0
-                elif event.key == pygame.K_UP:
-                    rotated = rotate(shape)
-                    for dx in (0, -1, 1):  # Einfacher Wall-Kick
-                        if is_valid(grid, rotated, px + dx, py):
-                            shape, px = rotated, px + dx
-                            break
-                elif event.key == pygame.K_SPACE:  # Hard Drop
-                    while is_valid(grid, shape, px, py + 1):
-                        py += 1
-                    fall_timer = FALL_DELAY_MS
+                elif state == "PLAYING":
+                    if event.key == pygame.K_LEFT and is_valid(grid, shape, px - 1, py):
+                        px -= 1
+                    elif event.key == pygame.K_RIGHT and is_valid(grid, shape, px + 1, py):
+                        px += 1
+                    elif event.key == pygame.K_UP:
+                        rotated = rotate(shape)
+                        for dx in (0, -1, 1):
+                            if is_valid(grid, rotated, px + dx, py):
+                                shape, px = rotated, px + dx
+                                break
 
-        if not game_over:
+        if state == "START":
+            draw_start_screen(screen, title_font, font)
+
+        elif state == "PLAYING":
+            # hidden timer
+            round_timer += dt
+            if round_timer >= ROUND_TIME_MS:
+                state = "GAME_OVER"
+                continue
+
+            # blocks falling
             fall_timer += dt
             if fall_timer >= FALL_DELAY_MS:
                 fall_timer = 0
@@ -150,9 +187,12 @@ def main():
                     score += cleared
                     shape, color, px, py = spawn_piece()
                     if not is_valid(grid, shape, px, py):
-                        game_over = True
+                        state = "GAME_OVER"
 
-        draw(screen, grid, shape, color, px, py, score, game_over, font)
+            draw_game(screen, grid, shape, color, px, py, score, font)
+
+        elif state == "GAME_OVER":
+            draw_game_over_screen(screen, title_font, font, score)
 
 
 if __name__ == "__main__":
